@@ -58,7 +58,7 @@ export class GroqProvider implements AIProvider {
       choices?: { message?: { content?: string } }[];
     };
     const content = data.choices?.[0]?.message?.content ?? "";
-    return parseAIResponse(content, req.endpoint.id);
+    return parseAIResponse(content, req.endpoint.id, new Set(req.samples.map((s) => s.id)));
   }
 
   async askQuestion(req: AIAnalysisRequest, question: string): Promise<string> {

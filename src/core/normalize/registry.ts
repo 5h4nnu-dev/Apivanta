@@ -4,7 +4,7 @@ import { authPatternLabel, extractSchema } from "./schema";
 
 /** Merge a traffic entry into the endpoint registry (pure; returns updated endpoint). */
 export function upsertEndpoint(registry: Map<string, Endpoint>, t: TrafficEntry): Endpoint {
-  const { normalizedPath } = normalizeUrl(t.url);
+  const { normalizedPath, params } = normalizeUrl(t.url);
   const key = endpointKey(t.method, normalizedPath);
   const existing = registry.get(key);
   const reqSchema = extractSchema(t.reqBody);
@@ -17,7 +17,7 @@ export function upsertEndpoint(registry: Map<string, Endpoint>, t: TrafficEntry)
       method: t.method.toUpperCase(),
       normalizedPath,
       protocol: t.protocol,
-      paramTypes: {},
+      paramTypes: paramTypeMap(params),
       reqSchema,
       respSchema,
       sensitiveFields: sensitive,
@@ -33,13 +33,23 @@ export function upsertEndpoint(registry: Map<string, Endpoint>, t: TrafficEntry)
   }
 
   existing.activity += 1;
-  existing.lastSeen = t.ts;
+  existing.lastSeen = Math.max(existing.lastSeen, t.ts);
   if (existing.sampleTrafficIds.length < 50) existing.sampleTrafficIds.push(t.id);
   if (!existing.respSchema.length && respSchema.length) existing.respSchema = respSchema;
   if (!existing.reqSchema.length && reqSchema.length) existing.reqSchema = reqSchema;
   for (const s of sensitive) if (!existing.sensitiveFields.includes(s)) existing.sensitiveFields.push(s);
-  if (existing.authPattern === "none" && t.auth.hasCookie) existing.authPattern = authPatternLabel(t.auth);
+  for (const [name, type] of Object.entries(paramTypeMap(params))) {
+    if (!(name in existing.paramTypes)) existing.paramTypes[name] = type;
+  }
+  if (existing.authPattern === "none") {
+    const label = authPatternLabel(t.auth);
+    if (label !== "none") existing.authPattern = label;
+  }
   return existing;
+}
+
+function paramTypeMap(params: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.keys(params).map((key) => [key, "string"]));
 }
 
 export function buildRegistry(entries: TrafficEntry[]): Endpoint[] {

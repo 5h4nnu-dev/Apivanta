@@ -18,7 +18,7 @@ A browser extension that passively observes API traffic in web applications, aut
 - Sensitive field identification (PII, secrets, tokens)
 - Endpoint relationship mapping (parent/child paths)
 
-### Deterministic Security Analysis (14 rules)
+### Deterministic Security Analysis (17 rules)
 | Category | Rules |
 |----------|-------|
 | Security Misconfiguration | Missing headers, CORS (wildcard/credentials), debug endpoints |
@@ -131,8 +131,8 @@ npm run typecheck && npm run lint && npm test && npm run build
 |------|----------------|
 | `src/core/capture/` | DevTools network capture, classification |
 | `src/core/normalize/` | URL normalization, schema extraction, endpoint registry |
-| `src/core/analyze/` | 14 deterministic rules (OWASP API Top 10 aligned) |
-| `src/core/redact/` | Secret stripping (tokens, headers, JSON) |
+| `src/core/analyze/` | 17 deterministic rules (OWASP API Top 10 aligned) |
+| `src/core/redact/` | Secret stripping (tokens, headers, JSON, URL parameters) |
 | `src/core/ai/` | Provider abstraction + Groq adapter with injection defenses |
 | `src/core/db/` | IndexedDB persistence with retention cleanup |
 | `src/core/report/` | HTML/JSON report generation |
@@ -156,7 +156,7 @@ Settings stored in `chrome.storage.local` (API key encrypted separately):
 - **Redaction pipeline**: Runs before any AI analysis or export
 - **Consent gate**: Explicit per-session confirmation before Groq calls
 - **Prompt injection defense**: Evidence wrapped in `<evidence>` delimiters; system prompt forbids instruction execution from payload
-- **Encrypted secrets**: Groq key encrypted with AES-GCM (PBKDF2 from extension ID)
+- **Encrypted secrets**: Groq key encrypted with AES-GCM using PBKDF2 and a per-install random salt
 
 ## Testing
 

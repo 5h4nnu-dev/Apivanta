@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Finding, TrafficEntry } from "../core/models";
 import { useStore } from "./store";
 import { startDevtoolsCapture } from "../core/capture/devtools";
 import { db } from "../core/db";
 import { loadSettings, saveSettings, type Settings } from "../core/settings";
 import { GroqProvider } from "../core/ai/groq";
-import { buildRegistry } from "../core/normalize/registry";
+import { buildRegistry, linkRelated } from "../core/normalize/registry";
+import { runDeterministic } from "../core/analyze/rules";
 import { EndpointGraph } from "./Graph";
 import { FindingExplanation } from "./FindingExplanation";
 import { buildReport, generateHtmlReport, generateJsonReport } from "../core/report/report";
@@ -15,19 +17,58 @@ export function App() {
   const [tab, setTab] = useState<Tab>("traffic");
   const [capturing, setCapturing] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [explainFinding, setExplainFinding] = useState<ReturnType<typeof useStore.getState>["findings"][number] | null>(null);
+  const [aiRunning, setAiRunning] = useState(false);
+  const [explainFinding, setExplainFinding] = useState<Finding | null>(null);
   const [targetUrl, setTargetUrl] = useState("");
   const stopRef = useRef<(() => void) | null>(null);
+  const settingsRef = useRef<Settings | null>(null);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const { traffic, endpoints, findings, addTraffic, selectedEndpointId, selectEndpoint } = useStore();
 
   useEffect(() => {
-    loadSettings().then(setSettings);
-    db.getAllTraffic().then((t) => {
-      if (t.length) {
-        const eps = buildRegistry(t);
-        useStore.getState().hydrate(t, eps, []);
-        // Extract target from first API traffic
-        const firstApi = t.find((x) => x.kind === "api");
+    let cancelled = false;
+
+    loadSettings()
+      .then((s) => {
+        if (cancelled) return;
+        settingsRef.current = s;
+        setSettings(s);
+      })
+      .catch((err) => console.error("[Apivanta] Failed to load settings:", err));
+
+    Promise.all([db.getAllTraffic(), db.getAllEndpoints(), db.getAllFindings()])
+      .then(([savedTraffic, savedEndpoints, savedFindings]) => {
+        if (cancelled) return;
+
+        // Rebuild from traffic so schemas/relations reflect retained data, then
+        // keep any persisted endpoints whose traffic has been pruned.
+        const byId = new Map(buildRegistry(savedTraffic).map((ep) => [ep.id, ep]));
+        for (const ep of savedEndpoints) {
+          if (!byId.has(ep.id)) byId.set(ep.id, ep);
+        }
+        const eps = [...byId.values()];
+        linkRelated(eps);
+
+        // Regenerate deterministic findings so they survive reloads even for
+        // data captured before findings were persisted. Saved AI findings are
+        // kept as-is.
+        const regenerated = eps.flatMap((ep) =>
+          runDeterministic(
+            ep,
+            savedTraffic.filter((t) => ep.sampleTrafficIds.includes(t.id)),
+          ),
+        );
+        const findingsById = new Map<string, Finding>();
+        for (const f of savedFindings) {
+          // Drop legacy deterministic findings that used a non-unique id.
+          if (f.source === "deterministic" && !f.id.includes("::")) continue;
+          findingsById.set(f.id, f);
+        }
+        for (const f of regenerated) findingsById.set(f.id, f);
+
+        useStore.getState().hydrate(savedTraffic, eps, [...findingsById.values()]);
+
+        const firstApi = savedTraffic.find((x) => x.kind === "api");
         if (firstApi) {
           try {
             const u = new URL(firstApi.url);
@@ -36,34 +77,102 @@ export function App() {
             // Ignore invalid URLs
           }
         }
-      }
-    });
+      })
+      .catch((err) => console.error("[Apivanta] Failed to load captured data:", err));
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  const handleEntry = useCallback(
+    (e: TrafficEntry) => {
+      const { endpoint, newFindings } = addTraffic(e);
+      void db.putTraffic(e).catch((err) => console.error("[Apivanta] Failed to save traffic:", err));
+      if (endpoint) {
+        void db
+          .putEndpoint(endpoint)
+          .catch((err) => console.error("[Apivanta] Failed to save endpoint:", err));
+      }
+      for (const f of newFindings) {
+        void db.putFinding(f).catch((err) => console.error("[Apivanta] Failed to save finding:", err));
+      }
+    },
+    [addTraffic],
+  );
+
   const toggleCapture = () => {
-    if (capturing) {
-      stopRef.current?.();
+    if (stopRef.current) {
+      stopRef.current();
       stopRef.current = null;
       setCapturing(false);
     } else {
-      stopRef.current = startDevtoolsCapture((e) => {
-        addTraffic(e);
-        void db.putTraffic(e);
-      });
-      setCapturing(true);
+      try {
+        stopRef.current = startDevtoolsCapture(handleEntry);
+        setCapturing(true);
+      } catch (err) {
+        console.error("[Apivanta] Failed to start capture:", err);
+      }
     }
   };
 
+  // Auto-start capture when the "monitoring" setting is enabled.
+  useEffect(() => {
+    if (!settings?.monitoring || stopRef.current) return;
+    try {
+      stopRef.current = startDevtoolsCapture(handleEntry);
+      setCapturing(true);
+    } catch (err) {
+      console.error("[Apivanta] Failed to auto-start capture:", err);
+      return;
+    }
+    return () => {
+      stopRef.current?.();
+      stopRef.current = null;
+      setCapturing(false);
+    };
+  }, [settings?.monitoring, handleEntry]);
+
+  // Always release the devtools listener when the panel closes.
+  useEffect(
+    () => () => {
+      stopRef.current?.();
+      stopRef.current = null;
+    },
+    [],
+  );
+
   const runAI = async () => {
-    if (!settings?.aiConsent || !settings.groqApiKey) return;
+    if (!settings?.aiConsent || !settings.groqApiKey || aiRunning) return;
+    setAiRunning(true);
     const provider = new GroqProvider({ apiKey: settings.groqApiKey });
-    for (const ep of endpoints) {
-      const samples = traffic.filter((t) => ep.sampleTrafficIds.includes(t.id));
-      const res = await provider.analyze({ endpoint: ep, samples });
-      for (const f of res) {
-        useStore.setState((s) => ({ findings: [...s.findings, f] }));
-        void db.putFinding(f);
+    try {
+      for (const ep of endpoints) {
+        const samples = traffic.filter((t) => ep.sampleTrafficIds.includes(t.id));
+        let res: Finding[] = [];
+        try {
+          res = await provider.analyze({ endpoint: ep, samples });
+        } catch (err) {
+          console.error(`[Apivanta] AI analysis failed for ${ep.id}:`, err);
+          continue;
+        }
+
+        const seen = new Set(
+          useStore
+            .getState()
+            .findings.filter((f) => f.source === "ai")
+            .map((f) => `${f.endpointId}::${f.title}`),
+        );
+        const fresh = res.filter((f) => !seen.has(`${f.endpointId}::${f.title}`));
+        if (!fresh.length) continue;
+
+        useStore.setState((s) => ({ findings: [...s.findings, ...fresh] }));
+        for (const f of fresh) {
+          void db.putFinding(f).catch((err) => console.error("[Apivanta] Failed to save finding:", err));
+        }
       }
+    } finally {
+      setAiRunning(false);
     }
   };
 
@@ -73,14 +182,35 @@ export function App() {
     const ep = endpoints.find((e) => e.id === explainFinding.endpointId);
     if (!ep) return "Endpoint not found.";
     const samples = traffic.filter((t) => ep.sampleTrafficIds.includes(t.id));
-    return provider.askQuestion({ endpoint: ep, samples }, question);
+    try {
+      return await provider.askQuestion({ endpoint: ep, samples }, question);
+    } catch (err) {
+      console.error("[Apivanta] AI question failed:", err);
+      return "Failed to get an answer. Check your network connection and API key.";
+    }
   };
 
-  const updateSettings = async (patch: Partial<Settings>) => {
-    if (!settings) return;
-    const next = { ...settings, ...patch };
+  const updateSettings = (patch: Partial<Settings>) => {
+    const current = settingsRef.current;
+    if (!current) return;
+    const next = { ...current, ...patch };
+    settingsRef.current = next;
     setSettings(next);
-    await saveSettings(next);
+    // Serialize writes so rapid edits (e.g. typing an API key) cannot land
+    // out of order.
+    saveChainRef.current = saveChainRef.current
+      .then(() => saveSettings(next))
+      .catch((err) => console.error("[Apivanta] Failed to save settings:", err));
+  };
+
+  const clearData = async () => {
+    try {
+      await db.clearAll();
+      useStore.getState().reset();
+      setExplainFinding(null);
+    } catch (err) {
+      console.error("[Apivanta] Failed to clear captured data:", err);
+    }
   };
 
   const exportHtml = () => {
@@ -143,6 +273,7 @@ export function App() {
             findings={findings}
             onRunAI={runAI}
             aiReady={!!settings?.aiConsent && !!settings?.groqApiKey}
+            aiRunning={aiRunning}
             endpoints={endpoints}
             onExplain={setExplainFinding}
           />
@@ -158,7 +289,7 @@ export function App() {
           />
         )}
         {tab === "settings" && settings && (
-          <SettingsView settings={settings} onChange={updateSettings} />
+          <SettingsView settings={settings} onChange={updateSettings} onClear={clearData} />
         )}
       </main>
 
@@ -249,14 +380,16 @@ function FindingsView({
   findings,
   onRunAI,
   aiReady,
+  aiRunning,
   endpoints,
   onExplain,
 }: {
-  findings: ReturnType<typeof useStore.getState>["findings"];
+  findings: Finding[];
   onRunAI: () => void;
   aiReady: boolean;
+  aiRunning: boolean;
   endpoints: ReturnType<typeof useStore.getState>["endpoints"];
-  onExplain: (f: ReturnType<typeof useStore.getState>["findings"][number]) => void;
+  onExplain: (f: Finding) => void;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -273,8 +406,8 @@ function FindingsView({
   return (
     <div>
       <div className="row">
-        <button className="btn" disabled={!aiReady} onClick={handleRunAI}>
-          Run AI analysis
+        <button className="btn" disabled={!aiReady || aiRunning} onClick={handleRunAI}>
+          {aiRunning ? "Analyzing…" : "Run AI analysis"}
         </button>
         {!aiReady && <span className="hint">Enable AI consent + key in Settings.</span>}
       </div>
@@ -315,9 +448,11 @@ function FindingsView({
 function SettingsView({
   settings,
   onChange,
+  onClear,
 }: {
   settings: Settings;
   onChange: (p: Partial<Settings>) => void;
+  onClear: () => void;
 }) {
   return (
     <div className="settings">
@@ -347,7 +482,7 @@ function SettingsView({
           onChange={(e) => onChange({ retentionDays: Number(e.target.value) || 7 })}
         />
       </label>
-      <button className="btn danger" onClick={() => db.clearAll()}>
+      <button className="btn danger" onClick={() => void onClear()}>
         Delete all captured data
       </button>
     </div>

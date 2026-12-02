@@ -47,7 +47,7 @@ describe("deterministic rules", () => {
       ep({ method: "GET", normalizedPath: "/api/users/{id}", paramTypes: { id: "string" }, authPattern: "bearer" }),
       [t({ auth: { hasBearer: true, hasCookie: false, hasAuthHeader: true, hasApiKey: false } })],
     );
-    expect(findings.some((f) => f.id === "bola-indicator")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "bola-indicator")).toBe(true);
   });
 
   it("detects BFLA on admin DELETE", () => {
@@ -55,7 +55,7 @@ describe("deterministic rules", () => {
       ep({ method: "DELETE", normalizedPath: "/api/admin/users/{id}", authPattern: "bearer" }),
       [t({ auth: { hasBearer: true, hasCookie: false, hasAuthHeader: true, hasApiKey: false } })],
     );
-    expect(findings.some((f) => f.id === "bfla-indicator")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "bfla-indicator")).toBe(true);
   });
 
   it("detects mass assignment on POST with many fields", () => {
@@ -63,7 +63,7 @@ describe("deterministic rules", () => {
       ep({ method: "POST", normalizedPath: "/api/users" }),
       [t({ method: "POST", reqBody: JSON.stringify({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }) })],
     );
-    expect(findings.some((f) => f.id === "mass-assignment")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "mass-assignment")).toBe(true);
   });
 
   it("detects missing rate limit headers", () => {
@@ -71,7 +71,7 @@ describe("deterministic rules", () => {
       ep({}),
       [t({ respHeaders: {} })],
     );
-    expect(findings.some((f) => f.id === "rate-limiting-absent")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "rate-limiting-absent")).toBe(true);
   });
 
   it("detects sensitive data in URL", () => {
@@ -79,7 +79,7 @@ describe("deterministic rules", () => {
       ep({}),
       [t({ url: "https://x.com/api?token=secret123" })],
     );
-    expect(findings.some((f) => f.id === "sensitive-in-url")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "sensitive-in-url")).toBe(true);
   });
 
   it("detects PII fields in response schema", () => {
@@ -87,7 +87,7 @@ describe("deterministic rules", () => {
       ep({ respSchema: [{ name: "user.email", type: "string", sensitive: true }] }),
       [t()],
     );
-    expect(findings.some((f) => f.id === "pii-exposure")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "pii-exposure")).toBe(true);
   });
 
   it("detects SQL injection in error response", () => {
@@ -95,7 +95,7 @@ describe("deterministic rules", () => {
       ep({}),
       [t({ status: 500, respBody: "SELECT * FROM users WHERE id = 1 UNION SELECT * FROM passwords" })],
     );
-    expect(findings.some((f) => f.id === "sql-injection-indicator")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "sql-injection-indicator")).toBe(true);
   });
 
   it("detects debug endpoint", () => {
@@ -103,6 +103,6 @@ describe("deterministic rules", () => {
       ep({ normalizedPath: "/actuator/health" }),
       [t()],
     );
-    expect(findings.some((f) => f.id === "debug-endpoint")).toBe(true);
+    expect(findings.some((f) => f.ruleId === "debug-endpoint")).toBe(true);
   });
 });

@@ -516,7 +516,17 @@ export function runDeterministic(endpoint: Endpoint, samples: TrafficEntry[]): F
   const ctx: RuleContext = { endpoint, samples };
   for (const rule of RULES) {
     const r = rule.run(ctx);
-    if (r) out.push({ ...r, source: "deterministic", ts: Date.now() });
+    if (r) {
+      out.push({
+        ...r,
+        // Keep the rule id, but make the finding instance unique per endpoint so
+        // it can be persisted and used as a stable React key.
+        id: `${r.id}::${endpoint.id}`,
+        ruleId: r.id,
+        source: "deterministic",
+        ts: Date.now(),
+      });
+    }
   }
   return out;
 }

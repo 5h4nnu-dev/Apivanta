@@ -1,5 +1,5 @@
 import type { Endpoint, Finding, TrafficEntry } from "../models";
-import { redact, redactHeaders } from "../redact/redactor";
+import { redact, redactHeaders, redactUrl } from "../redact/redactor";
 
 export interface AIAnalysisRequest {
   endpoint: Endpoint;
@@ -32,7 +32,7 @@ export function buildEvidenceBundle(req: AIAnalysisRequest): string {
     return {
       id: s.id,
       method: s.method,
-      url: s.url,
+      url: redactUrl(s.url),
       status: s.status,
       reqHeaders: headers,
       respHeaders,
@@ -52,35 +52,65 @@ export function buildEvidenceBundle(req: AIAnalysisRequest): string {
     },
     null,
     2,
-  );
+  )
+    // Prevent captured payloads from breaking out of the <evidence> delimiters.
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e");
   return `<evidence>\n${payload}\n</evidence>`;
 }
 
-function coerceFinding(raw: Record<string, unknown>, endpointId: string): Finding | null {
-  const evidence = Array.isArray(raw.evidence) ? raw.evidence.filter((e) => typeof e === "string") : [];
-  if (!raw.title || evidence.length === 0) return null;
+const SEVERITIES: ReadonlySet<string> = new Set(["info", "low", "medium", "high", "critical"]);
+const CONFIDENCES: ReadonlySet<string> = new Set(["low", "medium", "high"]);
+const VERIFICATION_STATUSES: ReadonlySet<string> = new Set([
+  "observed",
+  "suspicious",
+  "potential",
+  "verified",
+  "falsePositive",
+  "inconclusive",
+]);
+
+function pick<T extends string>(value: unknown, allowed: ReadonlySet<string>, fallback: T): T {
+  return typeof value === "string" && allowed.has(value) ? (value as T) : fallback;
+}
+
+function coerceFinding(
+  raw: Record<string, unknown>,
+  endpointId: string,
+  allowedEvidence?: ReadonlySet<string>,
+): Finding | null {
+  const declared = Array.isArray(raw.evidence)
+    ? raw.evidence.filter((e): e is string => typeof e === "string")
+    : [];
+  // Only trust evidence ids that were actually sent in the bundle.
+  const evidence = allowedEvidence ? declared.filter((id) => allowedEvidence.has(id)) : declared;
+  if (typeof raw.title !== "string" || !raw.title.trim() || evidence.length === 0) return null;
   return {
     id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    title: String(raw.title),
+    title: raw.title.trim(),
     endpointId,
     category: String(raw.category ?? "AI Observation"),
     description: String(raw.description ?? ""),
-    evidence: evidence as string[],
+    evidence,
     aiReasoning: String(raw.description ?? ""),
     impact: String(raw.impact ?? ""),
-    severity: (raw.severity as Finding["severity"]) ?? "low",
-    confidence: (raw.confidence as Finding["confidence"]) ?? "low",
+    severity: pick(raw.severity, SEVERITIES, "low"),
+    confidence: pick(raw.confidence, CONFIDENCES, "low"),
     investigationSteps: Array.isArray(raw.investigationSteps)
-      ? (raw.investigationSteps as string[])
+      ? raw.investigationSteps.filter((s): s is string => typeof s === "string")
       : [],
     remediation: String(raw.remediation ?? ""),
-    verificationStatus: (raw.verificationStatus as Finding["verificationStatus"]) ?? "suspicious",
+    verificationStatus: pick(raw.verificationStatus, VERIFICATION_STATUSES, "suspicious"),
     source: "ai",
     ts: Date.now(),
   };
 }
 
-export function parseAIResponse(text: string, endpointId: string): Finding[] {
+export function parseAIResponse(
+  text: string,
+  endpointId: string,
+  allowedEvidence?: ReadonlySet<string>,
+): Finding[] {
   const match = text.match(/\[[\s\S]*\]/);
   if (!match) return [];
   try {
@@ -88,7 +118,7 @@ export function parseAIResponse(text: string, endpointId: string): Finding[] {
     if (!Array.isArray(arr)) return [];
     return arr
       .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
-      .map((r) => coerceFinding(r, endpointId))
+      .map((r) => coerceFinding(r, endpointId, allowedEvidence))
       .filter((f): f is Finding => f !== null);
   } catch {
     return [];

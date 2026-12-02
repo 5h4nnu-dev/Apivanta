@@ -66,4 +66,18 @@ describe("report generation", () => {
     expect(parsed.endpoints).toHaveLength(1);
     expect(parsed.findings).toHaveLength(1);
   });
+
+  it("redacts secrets from HTML and JSON exports", () => {
+    const e = ep("GET /api/test");
+    e.respSchema = [{ name: "password", type: "string", sensitive: true }];
+    const f = finding({ aiReasoning: "Header was Authorization: Bearer supersecret.token" });
+    const r = buildReport("https://example.com", [e], [f]);
+
+    const html = generateHtmlReport(r);
+    expect(html).not.toContain("supersecret.token");
+
+    const json = JSON.parse(generateJsonReport(r));
+    expect(json.findings[0].aiReasoning).not.toContain("supersecret.token");
+    expect(json.endpoints[0].respSchema[0].type).toBe("[REDACTED]");
+  });
 });

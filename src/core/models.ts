@@ -62,7 +62,10 @@ export interface Endpoint {
 }
 
 export interface Finding {
+  /** Unique instance id (for deterministic findings this includes the endpoint). */
   id: string;
+  /** Stable rule identifier for deterministic findings. */
+  ruleId?: string;
   title: string;
   endpointId: string;
   category: string;
