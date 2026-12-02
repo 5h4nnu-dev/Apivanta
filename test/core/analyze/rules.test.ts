@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runDeterministic } from "./rules";
-import type { Endpoint, TrafficEntry } from "../models";
+import { runDeterministic } from "@/core/analyze/rules";
+import type { Endpoint, TrafficEntry } from "@/core/models";
 
 function ep(overrides: Partial<Endpoint> = {}): Endpoint {
   return {

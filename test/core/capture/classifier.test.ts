@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyKind, detectProtocol } from "./classifier";
+import { classifyKind, detectProtocol } from "@/core/capture/classifier";
 
 describe("classifyKind", () => {
   it("detects static assets", () => {

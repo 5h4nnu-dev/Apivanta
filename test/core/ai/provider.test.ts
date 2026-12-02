@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAIResponse } from "./provider";
+import { parseAIResponse } from "@/core/ai/provider";
 
 describe("parseAIResponse", () => {
   it("parses a valid findings array", () => {

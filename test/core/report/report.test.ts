@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { generateHtmlReport, generateJsonReport, buildReport } from "./report";
-import type { Endpoint, Finding } from "../models";
+import { generateHtmlReport, generateJsonReport, buildReport } from "@/core/report/report";
+import type { Endpoint, Finding } from "@/core/models";
 
 function ep(id: string): Endpoint {
   return {

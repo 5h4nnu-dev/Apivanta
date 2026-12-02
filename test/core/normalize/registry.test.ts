@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildRegistry } from "./registry";
-import type { TrafficEntry } from "../models";
+import { buildRegistry } from "@/core/normalize/registry";
+import type { TrafficEntry } from "@/core/models";
 
 function entry(partial: Partial<TrafficEntry>): TrafficEntry {
   return {

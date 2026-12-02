@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeUrl, endpointKey } from "./url";
+import { normalizeUrl, endpointKey } from "@/core/normalize/url";
 
 describe("normalizeUrl", () => {
   it("collapses numeric ids", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { layoutGraph, linkPath } from "./graph";
-import type { Endpoint } from "../core/models";
+import { layoutGraph, linkPath } from "@/panel/graph";
+import type { Endpoint } from "@/core/models";
 
 function ep(id: string, related: string[] = []): Endpoint {
   return {

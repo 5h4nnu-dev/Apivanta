@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redact, redactHeaders } from "./redactor";
+import { redact, redactHeaders } from "@/core/redact/redactor";
 
 describe("redact", () => {
   it("strips bearer tokens", () => {
