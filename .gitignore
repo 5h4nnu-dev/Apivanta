@@ -1,0 +1,12 @@
+node_modules
+dist
+*.zip
+.DS_Store
+.vite
+
+# user files 
+
+idea.md
+ARCHITECTURE.md
+ROADMAP.md
+
